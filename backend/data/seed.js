@@ -72,6 +72,7 @@ export const seedDatabase = async () => {
 
     console.log("🌱 Database seeding check complete.");
   } catch (error) {
-    console.error("❌ Database seeding error:", error);
+    console.error("❌ Database seeding failed:", error);
+    throw error;
   }
 };
