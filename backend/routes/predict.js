@@ -7,6 +7,7 @@ import { authenticateToken, requireRole } from "../middleware/auth.js";
 import Patient from "../models/Patient.js";
 import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
+import { validatePredictionPayload } from "../utils/prediction.js";
 
 const router = express.Router();
 
@@ -40,6 +41,7 @@ const upload = multer({
 const ML_SERVICE_URL = process.env.ML_SERVICE_URL || "http://localhost:8000";
 
 router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin", "patient"), upload.single("image"), async (req, res) => {
+  let keepUploadedFile = false;
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -80,7 +82,7 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
     }
 
     // Read saved file from disk to forward to Python ML service
-    const fileBuffer = fs.readFileSync(req.file.path);
+    const fileBuffer = await fs.promises.readFile(req.file.path);
     const formData = new FormData();
     const blob = new Blob([fileBuffer], { type: req.file.mimetype });
     formData.append("image", blob, req.file.filename);
@@ -88,6 +90,7 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
     const response = await fetch(`${ML_SERVICE_URL}/predict`, {
       method: "POST",
       body: formData,
+      signal: AbortSignal.timeout(60_000),
     });
 
     const data = await response.json().catch(() => null);
@@ -99,9 +102,20 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
       });
     }
 
-    const now = new Date();
+    try {
+      validatePredictionPayload(data);
+    } catch (error) {
+      return res.status(502).json({ success: false, error: error.message });
+    }
 
-    // Create scan in MongoDB — uploadedBy is the authenticated user's ID
+    const now = new Date();
+    let newScan;
+    let newResult;
+    const session = await Scan.startSession();
+
+    try {
+      await session.withTransaction(async () => {
+        // Create scan and result atomically.
     const newScan = new Scan({
       patientId: patient._id,
       uploadedBy: user.id,
@@ -120,12 +134,12 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
         resolution: "224x224",
         originalFileName: req.file.originalname,
       },
-    });
-    await newScan.save();
+        });
+        await newScan.save({ session });
 
     // Create analysis result in MongoDB
     const predictionClass = data.predicted_class.toLowerCase();
-    const newResult = new AnalysisResult({
+        newResult = new AnalysisResult({
       scanId: newScan._id,
       prediction: predictionClass,
       confidence: data.confidence,
@@ -141,8 +155,14 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
       heatmapUrl: `/uploads/${req.file.filename}`,
       overlayUrl: `/uploads/${req.file.filename}`,
       analyzedAt: now,
-    });
-    await newResult.save();
+        });
+        await newResult.save({ session });
+
+      });
+    } finally {
+      await session.endSession();
+    }
+    keepUploadedFile = true;
 
     const scanObj = newScan.toObject();
     scanObj.id = scanObj._id;
@@ -160,11 +180,17 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
     });
   } catch (error) {
     console.error("Prediction error:", error);
-    res.status(503).json({
+    const timedOut = error.name === "TimeoutError" || error.name === "AbortError";
+    res.status(timedOut ? 504 : 503).json({
       success: false,
-      error:
-        "Prediction service is unavailable. Start the FastAPI service on port 8000 and try again.",
+      error: timedOut
+        ? "Prediction service timed out. Please try again."
+        : "Prediction service is unavailable. Start the FastAPI service on port 8000 and try again.",
     });
+  } finally {
+    if (!keepUploadedFile && req.file?.path) {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+    }
   }
 });
 
