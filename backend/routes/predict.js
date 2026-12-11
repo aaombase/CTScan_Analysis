@@ -3,7 +3,7 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { v4 as uuidv4 } from "uuid";
-import { authenticateToken } from "../middleware/auth.js";
+import { authenticateToken, requireRole } from "../middleware/auth.js";
 import Patient from "../models/Patient.js";
 import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
@@ -39,7 +39,7 @@ const upload = multer({
 
 const ML_SERVICE_URL = process.env.ML_SERVICE_URL || "http://localhost:8000";
 
-router.post("/", upload.single("image"), authenticateToken, async (req, res) => {
+router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin", "patient"), upload.single("image"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
