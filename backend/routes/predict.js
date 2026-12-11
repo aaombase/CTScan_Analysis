@@ -51,32 +51,31 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
     // req.user is guaranteed by authenticateToken middleware
     const user = req.user;
     
-    // Resolve patient
+    // Patients may only create scans for their own linked patient record.
+    // Never trust a patientId supplied in the multipart request body.
     let patient = null;
-    if (req.body.patientId) {
-      patient = await Patient.findById(req.body.patientId);
-    } else if (user.patientId) {
-      patient = await Patient.findById(user.patientId);
-    } else if (user.email) {
-      patient = await Patient.findOne({ email: user.email.toLowerCase().trim() });
-    }
-    
-    if (!patient) {
-      // For doctors: they MUST provide a patientId — no silent fallback
-      if (user.role === 'doctor' || user.role === 'radiologist' || user.role === 'admin') {
+    if (user.role === "patient") {
+      if (user.patientId) {
+        patient = await Patient.findById(user.patientId);
+      } else if (user.email) {
+        patient = await Patient.findOne({ email: user.email.toLowerCase().trim() });
+      }
+    } else {
+      if (!req.body.patientId) {
         return res.status(400).json({
           success: false,
-          error: "Please provide a valid patientId when uploading a scan.",
+          error: "Please provide a patientId when uploading a scan.",
         });
       }
-      // For patients: try first patient in DB as last resort (should not normally happen)
-      patient = await Patient.findOne();
+      patient = await Patient.findById(req.body.patientId);
     }
 
     if (!patient) {
-      return res.status(400).json({
+      return res.status(404).json({
         success: false,
-        error: "No patient record found. Please register as a patient first.",
+        error: user.role === "patient"
+          ? "Patient profile not found for this account."
+          : "Patient not found.",
       });
     }
 
