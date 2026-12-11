@@ -116,7 +116,7 @@ router.post("/", authenticateToken, requireRole("doctor", "radiologist", "admin"
     try {
       await session.withTransaction(async () => {
         // Create scan and result atomically.
-    const newScan = new Scan({
+    newScan = new Scan({
       patientId: patient._id,
       uploadedBy: user.id,
       status: "completed",
