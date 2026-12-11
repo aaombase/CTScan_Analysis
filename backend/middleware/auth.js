@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken";
+import { JWT_CONFIG } from "../config/jwt.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
 
 /**
  * Middleware to verify JWT token
@@ -17,7 +17,7 @@ export const authenticateToken = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_CONFIG.secret);
     req.user = decoded;
     next();
   } catch (error) {

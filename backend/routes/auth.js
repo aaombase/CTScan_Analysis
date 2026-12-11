@@ -3,10 +3,9 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import Patient from "../models/Patient.js";
+import { JWT_CONFIG } from "../config/jwt.js";
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "24h";
 
 /**
  * POST /api/v1/auth/login
@@ -53,7 +52,7 @@ router.post("/login", async (req, res) => {
       tokenPayload.patientId = user.patientId;
     }
 
-    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+    const token = jwt.sign(tokenPayload, JWT_CONFIG.secret, { expiresIn: JWT_CONFIG.expiresIn });
 
     // Return user details without password
     const userObj = user.toObject();
@@ -161,7 +160,7 @@ router.post("/register", async (req, res) => {
       tokenPayload.patientId = newUser.patientId;
     }
     
-    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+    const token = jwt.sign(tokenPayload, JWT_CONFIG.secret, { expiresIn: JWT_CONFIG.expiresIn });
 
     // Remove password from response
     const newUserObj = newUser.toObject();
@@ -213,7 +212,7 @@ router.get("/me", async (req, res) => {
       });
     }
 
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_CONFIG.secret);
     const user = await User.findById(decoded.id);
 
     if (!user) {
