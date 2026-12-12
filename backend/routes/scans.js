@@ -88,21 +88,6 @@ router.get("/", authenticateToken, async (req, res) => {
     let scans;
     let total;
 
-    // If search is provided, we need to search across populated patient fields
-    if (req.query.search) {
-      const searchRegex = new RegExp(req.query.search, 'i');
-      // Get matching patients first
-      const matchingPatients = await Patient.find({
-        $or: [
-          { firstName: searchRegex },
-          { lastName: searchRegex },
-          { patientId: searchRegex },
-        ]
-      }).select('_id');
-      const matchingPatientIds = matchingPatients.map(p => p._id);
-      filter.patientId = { $in: matchingPatientIds };
-    }
-
     total = await Scan.countDocuments(filter);
     scans = await Scan.find(filter)
       .sort({ createdAt: -1 })
