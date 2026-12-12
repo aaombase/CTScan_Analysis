@@ -25,3 +25,8 @@ test("missing scan or user is always denied", () => {
   assert.equal(scanBelongsToUser(null, { id: "doctor-1", role: "doctor" }), false);
   assert.equal(scanBelongsToUser({ uploadedBy: "doctor-1" }, null), false);
 });
+
+test("staff access fails closed when ownership identifiers are missing", () => {
+  assert.equal(scanBelongsToUser({ uploadedBy: "doctor-1" }, { role: "doctor" }), false);
+  assert.equal(scanBelongsToUser({ role: "doctor", id: "doctor-1" }, { role: "doctor", id: "doctor-1" }), false);
+});
