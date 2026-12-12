@@ -7,6 +7,7 @@ import { authenticateToken, requireRole } from "../middleware/auth.js";
 import Scan from "../models/Scan.js";
 import Patient from "../models/Patient.js";
 import AnalysisResult from "../models/AnalysisResult.js";
+import { canAccessScan } from "../utils/scanAccess.js";
 
 const router = express.Router();
 
@@ -41,45 +42,44 @@ router.get("/", authenticateToken, async (req, res) => {
     const userId = req.user.id;
     const userRole = req.user.role;
 
-    let filter = {};
+    const accessFilters = [];
 
-    // Role-based filtering
+    // Establish the caller's access scope first; request filters may only narrow it.
     if (userRole === "patient") {
-      // Find patient record by patientId from token, or by user email
       let patient = null;
       if (req.user.patientId) {
         patient = await Patient.findById(req.user.patientId);
-      } else {
+      } else if (req.user.email) {
         patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
       }
 
-      if (patient) {
-        filter.patientId = patient._id;
-      } else {
-        // Return empty result if no patient profile exists
+      if (!patient) {
         return res.json({
           success: true,
-          data: {
-            data: [],
-            total: 0,
-            page: parseInt(page),
-            pageSize: parseInt(pageSize),
-            totalPages: 0,
-          },
+          data: { data: [], total: 0, page: parseInt(page), pageSize: parseInt(pageSize), totalPages: 0 },
         });
       }
+      accessFilters.push({ patientId: patient._id });
     } else {
-      // Doctors see scans they uploaded
-      filter.uploadedBy = userId;
+      accessFilters.push({ uploadedBy: userId });
     }
 
-    // Apply query filters
-    if (status) {
-      filter.status = status;
+    if (status) accessFilters.push({ status });
+    if (patientId) accessFilters.push({ patientId });
+
+    if (req.query.search) {
+      const searchRegex = new RegExp(req.query.search, "i");
+      const matchingPatients = await Patient.find({
+        $or: [
+          { firstName: searchRegex },
+          { lastName: searchRegex },
+          { patientId: searchRegex },
+        ],
+      }).select("_id");
+      accessFilters.push({ patientId: { $in: matchingPatients.map((patient) => patient._id) } });
     }
-    if (patientId) {
-      filter.patientId = patientId;
-    }
+
+    const filter = { $and: accessFilters };
 
     // Pagination & query execution
     const limit = parseInt(pageSize);
@@ -87,21 +87,6 @@ router.get("/", authenticateToken, async (req, res) => {
 
     let scans;
     let total;
-
-    // If search is provided, we need to search across populated patient fields
-    if (req.query.search) {
-      const searchRegex = new RegExp(req.query.search, 'i');
-      // Get matching patients first
-      const matchingPatients = await Patient.find({
-        $or: [
-          { firstName: searchRegex },
-          { lastName: searchRegex },
-          { patientId: searchRegex },
-        ]
-      }).select('_id');
-      const matchingPatientIds = matchingPatients.map(p => p._id);
-      filter.patientId = { $in: matchingPatientIds };
-    }
 
     total = await Scan.countDocuments(filter);
     scans = await Scan.find(filter)
@@ -168,9 +153,6 @@ router.get("/", authenticateToken, async (req, res) => {
 router.get("/:id", authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const userId = req.user.id;
-    const userRole = req.user.role;
-
     const scan = await Scan.findById(id).populate("patientId");
 
     if (!scan) {
@@ -180,31 +162,11 @@ router.get("/:id", authenticateToken, async (req, res) => {
       });
     }
 
-    // Get the raw patientId string for access control comparison
-    const scanPatientId = typeof scan.patientId === 'object' ? scan.patientId._id : scan.patientId;
-
-    // Role-based access control
-    if (userRole === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
-
-      if (scanPatientId !== patient?._id) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
-    } else {
-      if (scan.uploadedBy !== userId) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
+    if (!(await canAccessScan(scan, req.user))) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied",
+      });
     }
 
     const scanObj = scan.toObject();
