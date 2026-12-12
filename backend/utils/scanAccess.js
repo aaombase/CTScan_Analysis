@@ -9,6 +9,7 @@ export function scanBelongsToUser(scan, user, patientId = null) {
     return String(scanPatientId) === String(patientId);
   }
 
+  if (!scan.uploadedBy || !user.id) return false;
   return String(scan.uploadedBy) === String(user.id);
 }
 
