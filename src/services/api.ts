@@ -186,6 +186,24 @@ export const scanService = {
     return handleResponse<PaginatedResponse<CTScan>>(response);
   },
 
+  async getScanImage(scanId: string, index: number, signal?: AbortSignal): Promise<Blob> {
+    const token = localStorage.getItem("auth_token");
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const response = await fetch(
+      `${API_BASE_URL}/scans/${encodeURIComponent(scanId)}/images/${index}`,
+      { method: "GET", headers, signal }
+    );
+
+    if (!response.ok) {
+      throw new Error(response.status === 401 || response.status === 403
+        ? "You are not authorized to view this scan image."
+        : "Unable to load scan image.");
+    }
+    return response.blob();
+  },
+
   async getScanById(id: string): Promise<ApiResponse<CTScan>> {
     const response = await fetch(`${API_BASE_URL}/scans/${id}`, {
       method: "GET",
