@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -5,8 +6,41 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { assetUrl, scanService, reportService } from "@/services/api";
+import { scanService, reportService } from "@/services/api";
 import { ArrowLeft, FileText, Image as ImageIcon, Loader2 } from "lucide-react";
+
+function useAuthenticatedScanImage(scanId?: string, enabled = false) {
+  const [imageUrl, setImageUrl] = useState<string>("");
+
+  useEffect(() => {
+    if (!scanId || !enabled) {
+      setImageUrl("");
+      return;
+    }
+
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    setImageUrl("");
+
+    scanService.getScanImage(scanId, 0, controller.signal)
+      .then((blob) => {
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob);
+          setImageUrl(objectUrl);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setImageUrl("");
+      });
+
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [scanId, enabled]);
+
+  return imageUrl || "/placeholder.svg";
+}
 
 export default function PatientScanDetailPage() {
   const { scanId } = useParams();
@@ -26,6 +60,8 @@ export default function PatientScanDetailPage() {
     queryFn: () => scanService.getAnalysisResult(scanId!),
     enabled: !!scanId && scan?.status === "completed",
   });
+
+  const securedScanImage = useAuthenticatedScanImage(scanId, !!scan?.imageUrls?.length);
 
   const reportQuery = useQuery({
     queryKey: ["patient-scan-report", scanId],
@@ -68,9 +104,11 @@ export default function PatientScanDetailPage() {
 
   const result = resultQuery.data?.data;
   const hasResult = !!result;
-  const originalImage = assetUrl(scan.imageUrls?.[0]);
-  const heatmapImage = assetUrl(result?.heatmapUrl || scan.imageUrls?.[0]);
-  const overlayImage = assetUrl(result?.overlayUrl || scan.imageUrls?.[0]);
+  // Scan originals and current placeholder heatmap/overlay all reference the same
+  // stored upload; retrieve it through the authenticated, ownership-checked API.
+  const originalImage = securedScanImage;
+  const heatmapImage = securedScanImage;
+  const overlayImage = securedScanImage;
   const confidence =
     result?.confidence == null
       ? "-"

@@ -38,7 +38,7 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use("/uploads", express.static(uploadsDir));
+// Uploaded medical images are served by the authenticated scan-image route only.
 
 app.get("/health", (req, res) => {
   const connected = mongoose.connection.readyState === 1;
