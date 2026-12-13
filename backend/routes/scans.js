@@ -8,17 +8,17 @@ import Scan from "../models/Scan.js";
 import Patient from "../models/Patient.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import { canAccessScan } from "../utils/scanAccess.js";
+import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
 
 const router = express.Router();
 
 // Configure disk storage for Multer
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    const dir = "uploads/";
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(UPLOADS_DIR)) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
     }
-    cb(null, dir);
+    cb(null, UPLOADS_DIR);
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
@@ -143,6 +143,53 @@ router.get("/", authenticateToken, async (req, res) => {
       success: false,
       error: "Internal server error",
     });
+  }
+});
+
+/**
+ * GET /api/v1/scans/:id/images/:index
+ * Stream a scan image only to a user authorized for the parent scan.
+ */
+router.get("/:id/images/:index", authenticateToken, async (req, res) => {
+  try {
+    const index = Number(req.params.index);
+    if (!Number.isSafeInteger(index) || index < 0) {
+      return res.status(400).json({ success: false, error: "Invalid image index" });
+    }
+
+    const scan = await Scan.findById(req.params.id);
+    if (!scan) {
+      return res.status(404).json({ success: false, error: "Scan not found" });
+    }
+    if (!(await canAccessScan(scan, req.user))) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+
+    const imageUrl = scan.imageUrls?.[index];
+    if (!imageUrl) {
+      return res.status(404).json({ success: false, error: "Scan image not found" });
+    }
+
+    let imagePath;
+    try {
+      imagePath = resolveUploadPath(imageUrl);
+    } catch {
+      return res.status(404).json({ success: false, error: "Scan image not found" });
+    }
+
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.sendFile(imagePath, (error) => {
+      if (error && !res.headersSent) {
+        res.status(error.code === "ENOENT" ? 404 : 500).json({
+          success: false,
+          error: error.code === "ENOENT" ? "Scan image not found" : "Unable to retrieve scan image",
+        });
+      }
+    });
+  } catch (error) {
+    console.error("Get scan image error:", error);
+    return res.status(500).json({ success: false, error: "Internal server error" });
   }
 });
 
