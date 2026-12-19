@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resultBelongsToScan } from "../utils/reportAccess.js";
+import { canGenerateReport, resultBelongsToScan } from "../utils/reportAccess.js";
 
 test("accepts an analysis result linked to the requested scan", () => {
   assert.equal(resultBelongsToScan({ scanId: "scan-1" }, { _id: "scan-1" }), true);
