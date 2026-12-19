@@ -1,13 +1,12 @@
 import express from "express";
 import { authenticateToken, requireRole } from "../middleware/auth.js";
 import { v4 as uuidv4 } from "uuid";
-import User from "../models/User.js";
 import Patient from "../models/Patient.js";
 import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
 import { canAccessScan } from "../utils/scanAccess.js";
-import { resultBelongsToScan } from "../utils/reportAccess.js";
+import { canGenerateReport } from "../utils/reportAccess.js";
 
 const router = express.Router();
 
@@ -147,7 +146,8 @@ const mapReport = (report) => {
  */
 router.get("/", authenticateToken, async (req, res) => {
   try {
-
+    const userId = req.user.id;
+    const userRole = req.user.role;
     let filter = {};
 
     // Role-based filtering
@@ -242,8 +242,6 @@ router.get("/scan/:scanId", authenticateToken, async (req, res) => {
 router.get("/:id/pdf", authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const userId = req.user.id;
-    const userRole = req.user.role;
 
     const report = await Report.findById(id)
       .populate("scanId")
@@ -353,14 +351,10 @@ router.post("/generate", authenticateToken, requireRole("doctor", "radiologist",
       });
     }
 
-    if (!(await canAccessScan(scan, req.user))) {
-      return res.status(403).json({ success: false, error: "Access denied" });
-    }
-
-    if (!resultBelongsToScan(result, scan)) {
-      return res.status(400).json({
+    if (!canGenerateReport(scan, result, req.user)) {
+      return res.status(403).json({
         success: false,
-        error: "Analysis result does not belong to the requested scan",
+        error: "You can only generate reports for your own scans and their analysis results",
       });
     }
 
