@@ -19,3 +19,25 @@ test("fails closed for missing result, scan, or relationship", () => {
   assert.equal(resultBelongsToScan({ scanId: "scan-1" }, null), false);
   assert.equal(resultBelongsToScan({}, { _id: "scan-1" }), false);
 });
+
+test("only the owning clinician can generate a report for a linked result", () => {
+  const scan = { _id: "scan-1", uploadedBy: "doctor-1" };
+  const result = { scanId: "scan-1" };
+
+  assert.equal(canGenerateReport(scan, result, { id: "doctor-1", role: "doctor" }), true);
+  assert.equal(canGenerateReport(scan, result, { id: "doctor-2", role: "doctor" }), false);
+  assert.equal(canGenerateReport(scan, result, { id: "patient-1", role: "patient" }), false);
+});
+
+test("report generation rejects mismatched or incomplete scan ownership data", () => {
+  assert.equal(
+    canGenerateReport(
+      { _id: "scan-1", uploadedBy: "doctor-1" },
+      { scanId: "scan-2" },
+      { id: "doctor-1", role: "doctor" }
+    ),
+    false
+  );
+  assert.equal(canGenerateReport({ _id: "scan-1" }, { scanId: "scan-1" }, { id: "doctor-1", role: "doctor" }), false);
+  assert.equal(canGenerateReport(null, { scanId: "scan-1" }, { id: "doctor-1", role: "doctor" }), false);
+});
