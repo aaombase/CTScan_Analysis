@@ -1,11 +1,12 @@
 import express from "express";
 import { authenticateToken, requireRole } from "../middleware/auth.js";
 import { v4 as uuidv4 } from "uuid";
-import User from "../models/User.js";
 import Patient from "../models/Patient.js";
 import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
+import { canAccessScan } from "../utils/scanAccess.js";
+import { canGenerateReport } from "../utils/reportAccess.js";
 
 const router = express.Router();
 
@@ -147,7 +148,6 @@ router.get("/", authenticateToken, async (req, res) => {
   try {
     const userId = req.user.id;
     const userRole = req.user.role;
-
     let filter = {};
 
     // Role-based filtering
@@ -202,8 +202,6 @@ router.get("/", authenticateToken, async (req, res) => {
 router.get("/scan/:scanId", authenticateToken, async (req, res) => {
   try {
     const { scanId } = req.params;
-    const userId = req.user.id;
-    const userRole = req.user.role;
 
     const report = await Report.findOne({ scanId })
       .populate("scanId")
@@ -217,29 +215,11 @@ router.get("/scan/:scanId", authenticateToken, async (req, res) => {
       });
     }
 
-    // Role-based access control
-    if (userRole === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
-
-      if (objectId(report.patientId) !== patient?._id) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
-    } else {
-      const scan = await Scan.findById(scanId);
-      if (scan?.uploadedBy !== userId) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
+    if (!(await canAccessScan(report.scanId, req.user))) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied",
+      });
     }
 
     res.json({
@@ -262,8 +242,6 @@ router.get("/scan/:scanId", authenticateToken, async (req, res) => {
 router.get("/:id/pdf", authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
-    const userId = req.user.id;
-    const userRole = req.user.role;
 
     const report = await Report.findById(id)
       .populate("scanId")
@@ -277,29 +255,11 @@ router.get("/:id/pdf", authenticateToken, async (req, res) => {
       });
     }
 
-    // Role-based access control
-    if (userRole === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
-
-      if (objectId(report.patientId) !== patient?._id) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
-    } else {
-      const scan = await Scan.findById(objectId(report.scanId));
-      if (scan?.uploadedBy !== userId) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
+    if (!(await canAccessScan(report.scanId, req.user))) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied",
+      });
     }
 
     const pdf = await createReportPdf({
@@ -346,29 +306,11 @@ router.get("/:id", authenticateToken, async (req, res) => {
       });
     }
 
-    // Role-based access control
-    if (userRole === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
-
-      if (objectId(report.patientId) !== patient?._id) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
-    } else {
-      const scan = await Scan.findById(objectId(report.scanId));
-      if (scan?.uploadedBy !== userId) {
-        return res.status(403).json({
-          success: false,
-          error: "Access denied",
-        });
-      }
+    if (!(await canAccessScan(report.scanId, req.user))) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied",
+      });
     }
 
     res.json({
@@ -388,7 +330,7 @@ router.get("/:id", authenticateToken, async (req, res) => {
  * POST /api/v1/reports/generate
  * Generate report (doctor only)
  */
-router.post("/generate", authenticateToken, requireRole("doctor", "radiologist", "admin", "patient"), async (req, res) => {
+router.post("/generate", authenticateToken, requireRole("doctor", "radiologist", "admin"), async (req, res) => {
   try {
     const { scanId, resultId } = req.body;
 
@@ -406,6 +348,13 @@ router.post("/generate", authenticateToken, requireRole("doctor", "radiologist",
       return res.status(404).json({
         success: false,
         error: "Scan or result not found",
+      });
+    }
+
+    if (!canGenerateReport(scan, result, req.user)) {
+      return res.status(403).json({
+        success: false,
+        error: "You can only generate reports for your own scans and their analysis results",
       });
     }
 
