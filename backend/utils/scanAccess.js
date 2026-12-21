@@ -1,5 +1,7 @@
 import Patient from "../models/Patient.js";
 
+const STAFF_ROLES = new Set(["doctor", "radiologist"]);
+
 export function scanBelongsToUser(scan, user, patientId = null) {
   if (!scan || !user) return false;
 
@@ -9,7 +11,11 @@ export function scanBelongsToUser(scan, user, patientId = null) {
     return String(scanPatientId) === String(patientId);
   }
 
-  if (!scan.uploadedBy || !user.id) return false;
+  // Admins have patient-wide access; clinicians remain limited to scans
+  // they uploaded. Unknown roles must never inherit staff access.
+  if (user.role === "admin") return Boolean(user.id);
+  if (!STAFF_ROLES.has(user.role) || !scan.uploadedBy || !user.id) return false;
+
   return String(scan.uploadedBy) === String(user.id);
 }
 
