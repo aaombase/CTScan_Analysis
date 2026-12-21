@@ -30,3 +30,15 @@ test("staff access fails closed when ownership identifiers are missing", () => {
   assert.equal(scanBelongsToUser({ uploadedBy: "doctor-1" }, { role: "doctor" }), false);
   assert.equal(scanBelongsToUser({ role: "doctor", id: "doctor-1" }, { role: "doctor", id: "doctor-1" }), false);
 });
+
+test("admins can access patient-wide scans without being the uploader", () => {
+  assert.equal(scanBelongsToUser({ uploadedBy: "doctor-1" }, { id: "admin-1", role: "admin" }), true);
+});
+
+test("admin access still requires an authenticated identity", () => {
+  assert.equal(scanBelongsToUser({ uploadedBy: "doctor-1" }, { role: "admin" }), false);
+});
+
+test("unknown roles cannot inherit clinician scan access", () => {
+  assert.equal(scanBelongsToUser({ uploadedBy: "user-1" }, { id: "user-1", role: "support" }), false);
+});
