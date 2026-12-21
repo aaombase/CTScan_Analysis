@@ -6,7 +6,7 @@ import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
 import { canAccessScan } from "../utils/scanAccess.js";
-import { canGenerateReport } from "../utils/reportAccess.js";
+import { buildReportListFilter, canGenerateReport } from "../utils/reportAccess.js";
 
 const router = express.Router();
 
@@ -146,32 +146,25 @@ const mapReport = (report) => {
  */
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const userId = req.user.id;
-    const userRole = req.user.role;
-    let filter = {};
+    let patientId = null;
+    let scanIds = [];
 
-    // Role-based filtering
-    if (userRole === "patient") {
+    if (req.user.role === "patient") {
       let patient = null;
       if (req.user.patientId) {
         patient = await Patient.findById(req.user.patientId);
-      } else {
+      } else if (req.user.email) {
         patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
       }
+      patientId = patient?._id ?? null;
+    } else if (req.user.role === "doctor" || req.user.role === "radiologist") {
+      const clinicianScans = await Scan.find({ uploadedBy: req.user.id }).select("_id");
+      scanIds = clinicianScans.map((scan) => scan._id);
+    }
 
-      if (patient) {
-        filter.patientId = patient._id;
-      } else {
-        return res.json({
-          success: true,
-          data: [],
-        });
-      }
-    } else {
-      // Doctors see reports for scans they uploaded
-      const doctorScans = await Scan.find({ uploadedBy: userId });
-      const doctorScanIds = doctorScans.map((s) => s._id);
-      filter.scanId = { $in: doctorScanIds };
+    const filter = buildReportListFilter(req.user, { patientId, scanIds });
+    if (!filter) {
+      return res.status(403).json({ success: false, error: "Access denied" });
     }
 
     const reports = await Report.find(filter)
@@ -182,6 +175,7 @@ router.get("/", authenticateToken, async (req, res) => {
 
     const mappedReports = reports.map(mapReport);
 
+    res.setHeader("Cache-Control", "private, no-store");
     res.json({
       success: true,
       data: mappedReports,
