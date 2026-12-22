@@ -9,6 +9,7 @@ import Patient from "../models/Patient.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import { canAccessScan } from "../utils/scanAccess.js";
 import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
+import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 
 const router = express.Router();
 
@@ -46,12 +47,8 @@ router.get("/", authenticateToken, async (req, res) => {
 
     // Establish the caller's access scope first; request filters may only narrow it.
     if (userRole === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else if (req.user.email) {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
+      const identityFilter = buildPatientIdentityFilter(req.user);
+      const patient = identityFilter ? await Patient.findOne(identityFilter) : null;
 
       if (!patient) {
         return res.json({
