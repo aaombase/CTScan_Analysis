@@ -7,6 +7,7 @@ import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
 import { canAccessScan } from "../utils/scanAccess.js";
 import { buildReportListFilter, canGenerateReport } from "../utils/reportAccess.js";
+import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 
 const router = express.Router();
 
@@ -150,12 +151,8 @@ router.get("/", authenticateToken, async (req, res) => {
     let scanIds = [];
 
     if (req.user.role === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else if (req.user.email) {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
+      const identityFilter = buildPatientIdentityFilter(req.user);
+      const patient = identityFilter ? await Patient.findOne(identityFilter) : null;
       patientId = patient?._id ?? null;
     } else if (req.user.role === "doctor" || req.user.role === "radiologist") {
       const clinicianScans = await Scan.find({ uploadedBy: req.user.id }).select("_id");
