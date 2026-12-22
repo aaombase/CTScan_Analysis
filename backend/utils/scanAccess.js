@@ -4,7 +4,7 @@ import { buildPatientIdentityFilter } from "./patientIdentity.js";
 const STAFF_ROLES = new Set(["doctor", "radiologist"]);
 
 export function scanBelongsToUser(scan, user, patientId = null) {
-  if (!scan || !user) return false;
+  if (!scan || !user || !user.id) return false;
 
   if (user.role === "patient") {
     if (!patientId) return false;
