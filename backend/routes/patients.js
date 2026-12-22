@@ -5,6 +5,7 @@ import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
 import { buildPatientScanFilter, canViewPatientRecord } from "../utils/patientRecordAccess.js";
+import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 
 const router = express.Router();
 
@@ -92,12 +93,8 @@ router.get("/:id", authenticateToken, async (req, res) => {
     // Patients may only read their own record; only known clinical/admin roles
     // may read another patient's record.
     if (userRole === "patient") {
-      let loggedInPatient = null;
-      if (req.user.patientId) {
-        loggedInPatient = await Patient.findById(req.user.patientId);
-      } else if (req.user.email) {
-        loggedInPatient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
+      const identityFilter = buildPatientIdentityFilter(req.user);
+      const loggedInPatient = identityFilter ? await Patient.findOne(identityFilter) : null;
 
       if (!canViewPatientRecord({ ...req.user, patientId: loggedInPatient?._id }, patient._id)) {
         return res.status(403).json({
