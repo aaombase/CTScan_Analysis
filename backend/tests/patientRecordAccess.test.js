@@ -29,8 +29,11 @@ test("patients and admins receive the appropriate patient-wide scan scope", () =
 });
 
 test("unknown roles and missing identities fail closed", () => {
-  assert.equal(canViewPatientRecord({ role: "guest" }, "patient-1"), false);
+  assert.equal(canViewPatientRecord({ role: "guest", id: "user-1" }, "patient-1"), false);
+  assert.equal(canViewPatientRecord({ role: "admin" }, "patient-1"), false);
+  assert.equal(canViewPatientRecord({ role: "doctor" }, "patient-1"), false);
   assert.equal(buildPatientScanFilter({ role: "doctor" }, "patient-1"), null);
-  assert.equal(buildPatientScanFilter({ role: "admin" }, null), null);
+  assert.equal(buildPatientScanFilter({ role: "admin" }, "patient-1"), null);
+  assert.equal(buildPatientScanFilter({ role: "admin", id: "admin-1" }, null), null);
   assert.equal(buildPatientScanFilter(null, "patient-1"), null);
 });
