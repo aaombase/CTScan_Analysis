@@ -4,6 +4,8 @@ import Patient from "../models/Patient.js";
 import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
+import { buildDashboardScanFilter } from "../utils/dashboardAccess.js";
+import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 
 const router = express.Router();
 
@@ -13,19 +15,17 @@ const router = express.Router();
  */
 router.get("/stats", authenticateToken, async (req, res) => {
   try {
-    const userId = req.user.id;
+    res.setHeader("Cache-Control", "private, no-store");
     const userRole = req.user.role;
 
     if (userRole === "patient") {
-      // 1. Patient dashboard stats
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
+      const identityFilter = buildPatientIdentityFilter(req.user);
+      const patient = identityFilter ? await Patient.findOne(identityFilter) : null;
+      if (!patient) {
+        return res.status(404).json({ success: false, error: "Patient profile not found" });
       }
 
-      const patientId = patient?._id || "non_existent_id";
+      const patientId = patient._id;
       
       const totalReports = await Report.countDocuments({ patientId });
       const completedReports = await Report.countDocuments({ patientId, status: "finalized" });
@@ -69,20 +69,22 @@ router.get("/stats", authenticateToken, async (req, res) => {
       });
     }
 
-    // 2. Doctor dashboard stats
-    const doctorScansCount = await Scan.countDocuments({ uploadedBy: userId });
-    
-    // Get all scan IDs uploaded by this doctor to count corresponding results
-    const doctorScans = await Scan.find({ uploadedBy: userId }, "_id");
-    const doctorScanIds = doctorScans.map((s) => s._id);
+    const scanFilter = buildDashboardScanFilter(req.user);
+    if (!scanFilter) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
 
-    const analyzedScansCount = await AnalysisResult.countDocuments({ scanId: { $in: doctorScanIds } });
+    const totalScansCount = await Scan.countDocuments(scanFilter);
+    const accessibleScans = await Scan.find(scanFilter, "_id");
+    const accessibleScanIds = accessibleScans.map((scan) => scan._id);
+
+    const analyzedScansCount = await AnalysisResult.countDocuments({ scanId: { $in: accessibleScanIds } });
     const positiveStrokeCasesCount = await AnalysisResult.countDocuments({ 
-      scanId: { $in: doctorScanIds }, 
+      scanId: { $in: accessibleScanIds }, 
       prediction: { $in: ["Bleeding", "Ischemia", "bleeding", "ischemia", "stroke"] } 
     });
     const pendingScansCount = await Scan.countDocuments({ 
-      uploadedBy: userId, 
+      ...scanFilter, 
       status: { $in: ["pending", "analyzing"] } 
     });
 
@@ -90,11 +92,11 @@ router.get("/stats", authenticateToken, async (req, res) => {
     startOfToday.setHours(0, 0, 0, 0);
 
     const todayScansCount = await Scan.countDocuments({
-      uploadedBy: userId,
+      ...scanFilter,
       createdAt: { $gte: startOfToday }
     });
 
-    const recentScans = await Scan.find({ uploadedBy: userId })
+    const recentScans = await Scan.find(scanFilter)
       .sort({ createdAt: -1 })
       .limit(5)
       .populate("patientId");
@@ -120,14 +122,14 @@ router.get("/stats", authenticateToken, async (req, res) => {
       dateEnd.setHours(23, 59, 59, 999);
       
       const count = await Scan.countDocuments({
-        uploadedBy: userId,
+        ...scanFilter,
         createdAt: { $gte: dateStart, $lte: dateEnd }
       });
       weeklyTrend.push(count);
     }
 
     const stats = {
-      totalScans: doctorScansCount,
+      totalScans: totalScansCount,
       analyzedScans: analyzedScansCount,
       positiveStrokeCases: positiveStrokeCasesCount,
       pendingScans: pendingScansCount,
