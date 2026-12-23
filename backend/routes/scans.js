@@ -11,6 +11,7 @@ import { canAccessScan } from "../utils/scanAccess.js";
 import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
 import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 import { buildScanListAccessFilter } from "../utils/scanListAccess.js";
+import { parseScanPagination } from "../utils/scanPagination.js";
 
 const router = express.Router();
 
@@ -40,8 +41,12 @@ const upload = multer({
  */
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const { status, patientId, page = 1, pageSize = 10 } = req.query;
-    const userId = req.user.id;
+    const { status, patientId } = req.query;
+    const pagination = parseScanPagination(req.query);
+    if (!pagination) {
+      return res.status(400).json({ success: false, error: "Invalid pagination parameters" });
+    }
+    const { page, pageSize: limit, skip } = pagination;
     const userRole = req.user.role;
 
     const accessFilters = [];
@@ -56,7 +61,7 @@ router.get("/", authenticateToken, async (req, res) => {
         res.setHeader("Cache-Control", "private, no-store");
         return res.json({
           success: true,
-          data: { data: [], total: 0, page: parseInt(page), pageSize: parseInt(pageSize), totalPages: 0 },
+          data: { data: [], total: 0, page, pageSize: limit, totalPages: 0 },
         });
       }
       resolvedPatientId = patient._id;
@@ -86,9 +91,6 @@ router.get("/", authenticateToken, async (req, res) => {
     const filter = { $and: accessFilters };
 
     // Pagination & query execution
-    const limit = parseInt(pageSize);
-    const skip = (parseInt(page) - 1) * limit;
-
     let scans;
     let total;
 
@@ -137,7 +139,7 @@ router.get("/", authenticateToken, async (req, res) => {
       data: {
         data: scansWithId,
         total,
-        page: parseInt(page),
+        page,
         pageSize: limit,
         totalPages: Math.ceil(total / limit),
       },
