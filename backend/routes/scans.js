@@ -10,6 +10,7 @@ import AnalysisResult from "../models/AnalysisResult.js";
 import { canAccessScan } from "../utils/scanAccess.js";
 import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
 import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
+import { buildScanListAccessFilter } from "../utils/scanListAccess.js";
 
 const router = express.Router();
 
@@ -45,21 +46,27 @@ router.get("/", authenticateToken, async (req, res) => {
 
     const accessFilters = [];
 
-    // Establish the caller's access scope first; request filters may only narrow it.
+    // Resolve patient identity before building the immutable caller scope.
+    let resolvedPatientId = null;
     if (userRole === "patient") {
       const identityFilter = buildPatientIdentityFilter(req.user);
       const patient = identityFilter ? await Patient.findOne(identityFilter) : null;
 
       if (!patient) {
+        res.setHeader("Cache-Control", "private, no-store");
         return res.json({
           success: true,
           data: { data: [], total: 0, page: parseInt(page), pageSize: parseInt(pageSize), totalPages: 0 },
         });
       }
-      accessFilters.push({ patientId: patient._id });
-    } else {
-      accessFilters.push({ uploadedBy: userId });
+      resolvedPatientId = patient._id;
     }
+
+    const callerScope = buildScanListAccessFilter(req.user, { patientId: resolvedPatientId });
+    if (!callerScope) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+    accessFilters.push(callerScope);
 
     if (status) accessFilters.push({ status });
     if (patientId) accessFilters.push({ patientId });
@@ -124,6 +131,7 @@ router.get("/", authenticateToken, async (req, res) => {
       return scanObj;
     });
 
+    res.setHeader("Cache-Control", "private, no-store");
     res.json({
       success: true,
       data: {
