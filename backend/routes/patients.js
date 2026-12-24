@@ -4,6 +4,8 @@ import Patient from "../models/Patient.js";
 import Scan from "../models/Scan.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import Report from "../models/Report.js";
+import { buildPatientScanFilter, canViewPatientRecord } from "../utils/patientRecordAccess.js";
+import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 
 const router = express.Router();
 
@@ -88,32 +90,43 @@ router.get("/:id", authenticateToken, async (req, res) => {
       });
     }
 
-    // Role-based access control
+    // Patients may only read their own record; only known clinical/admin roles
+    // may read another patient's record.
     if (userRole === "patient") {
-      let loggedInPatient = null;
-      if (req.user.patientId) {
-        loggedInPatient = await Patient.findById(req.user.patientId);
-      } else {
-        loggedInPatient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
+      const identityFilter = buildPatientIdentityFilter(req.user);
+      const loggedInPatient = identityFilter ? await Patient.findOne(identityFilter) : null;
 
-      if (patient._id !== loggedInPatient?._id) {
+      if (!canViewPatientRecord({ ...req.user, patientId: loggedInPatient?._id }, patient._id)) {
         return res.status(403).json({
           success: false,
           error: "Access denied",
         });
       }
+    } else if (!canViewPatientRecord(req.user, patient._id)) {
+      return res.status(403).json({
+        success: false,
+        error: "Access denied",
+      });
     }
 
     const patientObj = patient.toObject();
     patientObj.id = patientObj._id;
 
-    // Fetch related data
-    const scans = await Scan.find({ patientId: patient._id }).sort({ createdAt: -1 });
-    const reports = await Report.find({ patientId: patient._id }).sort({ createdAt: -1 });
-    const analysisResults = await AnalysisResult.find({ 
-      scanId: { $in: scans.map(s => s._id) } 
-    });
+    // Keep the nested data within the same access scope as the scan APIs.
+    // Doctors/radiologists only receive scans they uploaded; admins and the
+    // patient themselves can see the patient's complete scan history.
+    const scanFilter = buildPatientScanFilter(req.user, patient._id);
+    if (!scanFilter) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+    const scans = await Scan.find(scanFilter).sort({ createdAt: -1 });
+    const scanIds = scans.map((scan) => scan._id);
+    const reports = scanIds.length
+      ? await Report.find({ scanId: { $in: scanIds } }).sort({ createdAt: -1 })
+      : [];
+    const analysisResults = scanIds.length
+      ? await AnalysisResult.find({ scanId: { $in: scanIds } })
+      : [];
 
     // Map scans with their results
     const mappedScans = scans.map(scan => {

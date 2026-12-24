@@ -9,6 +9,10 @@ import Patient from "../models/Patient.js";
 import AnalysisResult from "../models/AnalysisResult.js";
 import { canAccessScan } from "../utils/scanAccess.js";
 import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
+import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
+import { buildScanListAccessFilter } from "../utils/scanListAccess.js";
+import { parseScanPagination } from "../utils/scanPagination.js";
+import { buildScanListFilter, parseScanSearch } from "../utils/scanListQuery.js";
 
 const router = express.Router();
 
@@ -38,76 +42,90 @@ const upload = multer({
  */
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const { status, patientId, page = 1, pageSize = 10 } = req.query;
-    const userId = req.user.id;
+    const { status, patientId, prediction } = req.query;
+    if (
+      (status !== undefined && typeof status !== "string") ||
+      (patientId !== undefined && typeof patientId !== "string") ||
+      (prediction !== undefined && (typeof prediction !== "string" || prediction.length > 50))
+    ) {
+      return res.status(400).json({ success: false, error: "Invalid scan filter parameters" });
+    }
+
+    const pagination = parseScanPagination(req.query);
+    if (!pagination) {
+      return res.status(400).json({ success: false, error: "Invalid pagination parameters" });
+    }
+    const { page, pageSize: limit, skip } = pagination;
     const userRole = req.user.role;
 
-    const accessFilters = [];
-
-    // Establish the caller's access scope first; request filters may only narrow it.
+    // Resolve patient identity before building the immutable caller scope.
+    let resolvedPatientId = null;
     if (userRole === "patient") {
-      let patient = null;
-      if (req.user.patientId) {
-        patient = await Patient.findById(req.user.patientId);
-      } else if (req.user.email) {
-        patient = await Patient.findOne({ email: req.user.email.toLowerCase().trim() });
-      }
+      const identityFilter = buildPatientIdentityFilter(req.user);
+      const patient = identityFilter ? await Patient.findOne(identityFilter) : null;
 
       if (!patient) {
+        res.setHeader("Cache-Control", "private, no-store");
         return res.json({
           success: true,
-          data: { data: [], total: 0, page: parseInt(page), pageSize: parseInt(pageSize), totalPages: 0 },
+          data: { data: [], total: 0, page, pageSize: limit, totalPages: 0 },
         });
       }
-      accessFilters.push({ patientId: patient._id });
-    } else {
-      accessFilters.push({ uploadedBy: userId });
+      resolvedPatientId = patient._id;
     }
 
-    if (status) accessFilters.push({ status });
-    if (patientId) accessFilters.push({ patientId });
+    const callerScope = buildScanListAccessFilter(req.user, { patientId: resolvedPatientId });
+    if (!callerScope) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
+    let matchingPatientIds;
+    let matchingScanIds;
 
-    if (req.query.search) {
-      const searchRegex = new RegExp(req.query.search, "i");
+    const parsedSearch = parseScanSearch(req.query.search);
+    if (!parsedSearch) {
+      return res.status(400).json({ success: false, error: "Invalid search parameter" });
+    }
+
+    if (parsedSearch.regex) {
       const matchingPatients = await Patient.find({
         $or: [
-          { firstName: searchRegex },
-          { lastName: searchRegex },
-          { patientId: searchRegex },
+          { firstName: parsedSearch.regex },
+          { lastName: parsedSearch.regex },
+          { patientId: parsedSearch.regex },
         ],
       }).select("_id");
-      accessFilters.push({ patientId: { $in: matchingPatients.map((patient) => patient._id) } });
+      matchingPatientIds = matchingPatients.map((patient) => patient._id);
     }
 
-    const filter = { $and: accessFilters };
+    // Apply prediction filtering before count and pagination. Filtering only
+    // the current page produces incomplete pages and incorrect totals.
+    if (prediction) {
+      const matchingResults = await AnalysisResult.find({ prediction }).select("scanId");
+      matchingScanIds = matchingResults.map((result) => result.scanId);
+    }
+
+    const filter = buildScanListFilter({
+      callerScope,
+      status,
+      patientId,
+      matchingPatientIds,
+      matchingScanIds,
+    });
+    if (!filter) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
 
     // Pagination & query execution
-    const limit = parseInt(pageSize);
-    const skip = (parseInt(page) - 1) * limit;
-
-    let scans;
-    let total;
-
-    total = await Scan.countDocuments(filter);
-    scans = await Scan.find(filter)
+    const total = await Scan.countDocuments(filter);
+    const scans = await Scan.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .populate("patientId");
 
-    // Query analysis results for these scans
-    const scanIds = scans.map(s => s._id);
-    let results = await AnalysisResult.find({ scanId: { $in: scanIds } });
-
-    // Filter by prediction result if requested
-    if (req.query.prediction) {
-      const matchingScanIds = results
-        .filter(r => r.prediction === req.query.prediction)
-        .map(r => r.scanId.toString());
-      scans = scans.filter(s => matchingScanIds.includes(s._id.toString()));
-      results = results.filter(r => r.prediction === req.query.prediction);
-      total = scans.length;
-    }
+    // Query analysis results for the scans on this page.
+    const scanIds = scans.map((scan) => scan._id);
+    const results = await AnalysisResult.find({ scanId: { $in: scanIds } });
 
     // Map Mongoose _id to id for frontend compatibility
     const scansWithId = scans.map(scan => {
@@ -127,12 +145,13 @@ router.get("/", authenticateToken, async (req, res) => {
       return scanObj;
     });
 
+    res.setHeader("Cache-Control", "private, no-store");
     res.json({
       success: true,
       data: {
         data: scansWithId,
         total,
-        page: parseInt(page),
+        page,
         pageSize: limit,
         totalPages: Math.ceil(total / limit),
       },
