@@ -1,7 +1,7 @@
 const MAX_SCAN_SEARCH_LENGTH = 100;
 
 function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&");
+  return value.replace(/[.*+?^\x24{}()|[\\]\\]/g, "\\value.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")");
 }
 
 /**
