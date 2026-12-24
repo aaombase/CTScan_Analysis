@@ -93,32 +93,30 @@ router.get("/", authenticateToken, async (req, res) => {
       accessFilters.push({ patientId: { $in: matchingPatients.map((patient) => patient._id) } });
     }
 
+    // Apply prediction filtering before count and pagination. Filtering only
+    // the current page produces incomplete pages and incorrect totals.
+    if (req.query.prediction) {
+      const matchingResults = await AnalysisResult.find({
+        prediction: req.query.prediction,
+      }).select("scanId");
+      accessFilters.push({
+        _id: { $in: matchingResults.map((result) => result.scanId) },
+      });
+    }
+
     const filter = { $and: accessFilters };
 
     // Pagination & query execution
-    let scans;
-    let total;
-
-    total = await Scan.countDocuments(filter);
-    scans = await Scan.find(filter)
+    const total = await Scan.countDocuments(filter);
+    const scans = await Scan.find(filter)
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .populate("patientId");
 
-    // Query analysis results for these scans
-    const scanIds = scans.map(s => s._id);
-    let results = await AnalysisResult.find({ scanId: { $in: scanIds } });
-
-    // Filter by prediction result if requested
-    if (req.query.prediction) {
-      const matchingScanIds = results
-        .filter(r => r.prediction === req.query.prediction)
-        .map(r => r.scanId.toString());
-      scans = scans.filter(s => matchingScanIds.includes(s._id.toString()));
-      results = results.filter(r => r.prediction === req.query.prediction);
-      total = scans.length;
-    }
+    // Query analysis results for the scans on this page.
+    const scanIds = scans.map((scan) => scan._id);
+    const results = await AnalysisResult.find({ scanId: { $in: scanIds } });
 
     // Map Mongoose _id to id for frontend compatibility
     const scansWithId = scans.map(scan => {
