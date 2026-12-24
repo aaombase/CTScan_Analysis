@@ -12,7 +12,7 @@ import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
 import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 import { buildScanListAccessFilter } from "../utils/scanListAccess.js";
 import { parseScanPagination } from "../utils/scanPagination.js";
-import { parseScanSearch } from "../utils/scanListQuery.js";
+import { buildScanListFilter, parseScanSearch } from "../utils/scanListQuery.js";
 
 const router = express.Router();
 
@@ -42,15 +42,21 @@ const upload = multer({
  */
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const { status, patientId } = req.query;
+    const { status, patientId, prediction } = req.query;
+    if (
+      (status !== undefined && typeof status !== "string") ||
+      (patientId !== undefined && typeof patientId !== "string") ||
+      (prediction !== undefined && (typeof prediction !== "string" || prediction.length > 50))
+    ) {
+      return res.status(400).json({ success: false, error: "Invalid scan filter parameters" });
+    }
+
     const pagination = parseScanPagination(req.query);
     if (!pagination) {
       return res.status(400).json({ success: false, error: "Invalid pagination parameters" });
     }
     const { page, pageSize: limit, skip } = pagination;
     const userRole = req.user.role;
-
-    const accessFilters = [];
 
     // Resolve patient identity before building the immutable caller scope.
     let resolvedPatientId = null;
@@ -72,10 +78,8 @@ router.get("/", authenticateToken, async (req, res) => {
     if (!callerScope) {
       return res.status(403).json({ success: false, error: "Access denied" });
     }
-    accessFilters.push(callerScope);
-
-    if (status) accessFilters.push({ status });
-    if (patientId) accessFilters.push({ patientId });
+    let matchingPatientIds;
+    let matchingScanIds;
 
     const parsedSearch = parseScanSearch(req.query.search);
     if (!parsedSearch) {
@@ -90,21 +94,26 @@ router.get("/", authenticateToken, async (req, res) => {
           { patientId: parsedSearch.regex },
         ],
       }).select("_id");
-      accessFilters.push({ patientId: { $in: matchingPatients.map((patient) => patient._id) } });
+      matchingPatientIds = matchingPatients.map((patient) => patient._id);
     }
 
     // Apply prediction filtering before count and pagination. Filtering only
     // the current page produces incomplete pages and incorrect totals.
-    if (req.query.prediction) {
-      const matchingResults = await AnalysisResult.find({
-        prediction: req.query.prediction,
-      }).select("scanId");
-      accessFilters.push({
-        _id: { $in: matchingResults.map((result) => result.scanId) },
-      });
+    if (prediction) {
+      const matchingResults = await AnalysisResult.find({ prediction }).select("scanId");
+      matchingScanIds = matchingResults.map((result) => result.scanId);
     }
 
-    const filter = { $and: accessFilters };
+    const filter = buildScanListFilter({
+      callerScope,
+      status,
+      patientId,
+      matchingPatientIds,
+      matchingScanIds,
+    });
+    if (!filter) {
+      return res.status(403).json({ success: false, error: "Access denied" });
+    }
 
     // Pagination & query execution
     const total = await Scan.countDocuments(filter);
