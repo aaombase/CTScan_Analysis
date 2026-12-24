@@ -12,6 +12,7 @@ import { UPLOADS_DIR, resolveUploadPath } from "../utils/uploadPath.js";
 import { buildPatientIdentityFilter } from "../utils/patientIdentity.js";
 import { buildScanListAccessFilter } from "../utils/scanListAccess.js";
 import { parseScanPagination } from "../utils/scanPagination.js";
+import { parseScanSearch } from "../utils/scanListQuery.js";
 
 const router = express.Router();
 
@@ -76,13 +77,17 @@ router.get("/", authenticateToken, async (req, res) => {
     if (status) accessFilters.push({ status });
     if (patientId) accessFilters.push({ patientId });
 
-    if (req.query.search) {
-      const searchRegex = new RegExp(req.query.search, "i");
+    const parsedSearch = parseScanSearch(req.query.search);
+    if (!parsedSearch) {
+      return res.status(400).json({ success: false, error: "Invalid search parameter" });
+    }
+
+    if (parsedSearch.regex) {
       const matchingPatients = await Patient.find({
         $or: [
-          { firstName: searchRegex },
-          { lastName: searchRegex },
-          { patientId: searchRegex },
+          { firstName: parsedSearch.regex },
+          { lastName: parsedSearch.regex },
+          { patientId: parsedSearch.regex },
         ],
       }).select("_id");
       accessFilters.push({ patientId: { $in: matchingPatients.map((patient) => patient._id) } });
